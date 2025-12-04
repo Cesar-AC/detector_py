@@ -1,0 +1,381 @@
+{
+    "name": "Visual Assistant - Complete Flow",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "visual-assistant",
+                "responseMode": "responseNode",
+                "options": {}
+            },
+            "id": "webhook-trigger",
+            "name": "Webhook Trigger",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                250,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "string": [
+                        {
+                            "value1": "={{$json[\"event_type\"]}}",
+                            "operation": "equals",
+                            "value2": "detection"
+                        }
+                    ]
+                }
+            },
+            "id": "switch-event-type",
+            "name": "Switch Event Type",
+            "type": "n8n-nodes-base.switch",
+            "typeVersion": 1,
+            "position": [
+                450,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "url": "http://localhost:8000/api/detect",
+                "method": "POST",
+                "jsonParameters": true,
+                "options": {},
+                "bodyParametersJson": "={{ JSON.stringify({\"image_base64\": $json[\"image_base64\"]}) }}"
+            },
+            "id": "detect-objects",
+            "name": "Detect Objects",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                650,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "functionCode": "// Filtrar objetos peligrosos\nconst detections = $input.item.json.detections || [];\nconst dangerousClasses = ['car', 'truck', 'bus', 'motorcycle', 'bicycle', 'knife', 'scissors', 'fire hydrant'];\n\nconst dangerous = detections.filter(d => \n  dangerousClasses.includes(d.class) && d.distance !== 'lejos'\n);\n\nreturn {\n  json: {\n    all_detections: detections,\n    dangerous_objects: dangerous,\n    is_dangerous: dangerous.length > 0,\n    danger_level: dangerous.length > 2 ? 'high' : dangerous.length > 0 ? 'medium' : 'low'\n  }\n};"
+            },
+            "id": "filter-dangerous",
+            "name": "Filter Dangerous Objects",
+            "type": "n8n-nodes-base.function",
+            "typeVersion": 1,
+            "position": [
+                850,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "boolean": [
+                        {
+                            "value1": "={{$json[\"is_dangerous\"]}}",
+                            "value2": true
+                        }
+                    ]
+                }
+            },
+            "id": "check-danger",
+            "name": "Check if Dangerous",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                1050,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "url": "http://localhost:8000/api/describe",
+                "method": "POST",
+                "jsonParameters": true,
+                "bodyParametersJson": "={{ JSON.stringify({\"detections\": $json[\"all_detections\"], \"mode\": \"detallada\"}) }}"
+            },
+            "id": "generate-description",
+            "name": "Generate Description",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                1250,
+                100
+            ]
+        },
+        {
+            "parameters": {
+                "chatId": "{{$json[\"user_telegram_id\"]}}",
+                "text": "⚠️ ALERTA DE SEGURIDAD ⚠️\n\nObjetos peligrosos detectados:\n{{$json[\"dangerous_objects\"].map(d => `- ${d.class} a la ${d.position} (${d.distance})`).join('\\n')}}\n\nNivel de peligro: {{$json[\"danger_level\"]}}\n\n¡Ten cuidado!",
+                "additionalFields": {}
+            },
+            "id": "send-telegram-alert",
+            "name": "Send Telegram Alert",
+            "type": "n8n-nodes-base.telegram",
+            "typeVersion": 1,
+            "position": [
+                1250,
+                300
+            ],
+            "credentials": {
+                "telegramApi": {
+                    "id": "1",
+                    "name": "Telegram account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "url": "http://localhost:8000/api/speak",
+                "method": "POST",
+                "jsonParameters": true,
+                "bodyParametersJson": "={{ JSON.stringify({\"text\": $json[\"description\"]}) }}"
+            },
+            "id": "text-to-speech",
+            "name": "Text to Speech",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                1450,
+                100
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "INSERT INTO events (user_id, event_type, description, metadata, created_at) VALUES ({{$json[\"user_id\"]}}, 'detection', '{{$json[\"description\"]}}', '{{JSON.stringify($json[\"all_detections\"])}}', NOW())",
+                "options": {}
+            },
+            "id": "log-to-database",
+            "name": "Log to PostgreSQL",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2,
+            "position": [
+                1650,
+                200
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "2",
+                    "name": "PostgreSQL account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "append",
+                "sheetId": "YOUR_GOOGLE_SHEET_ID",
+                "range": "Sheet1!A:F",
+                "options": {},
+                "values": "={{[[new Date().toISOString(), $json[\"user_id\"], $json[\"danger_level\"], $json[\"all_detections\"].length, $json[\"dangerous_objects\"].length, $json[\"description\"]]]}}"
+            },
+            "id": "log-to-sheets",
+            "name": "Log to Google Sheets",
+            "type": "n8n-nodes-base.googleSheets",
+            "typeVersion": 3,
+            "position": [
+                1650,
+                400
+            ],
+            "credentials": {
+                "googleSheetsOAuth2Api": {
+                    "id": "3",
+                    "name": "Google Sheets account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={{ JSON.stringify({\n  success: true,\n  detections: $json[\"all_detections\"],\n  description: $json[\"description\"],\n  dangerous: $json[\"is_dangerous\"],\n  danger_level: $json[\"danger_level\"]\n}) }}"
+            },
+            "id": "respond-to-webhook",
+            "name": "Respond to Webhook",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                1850,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "rule": {
+                    "interval": [
+                        {
+                            "field": "seconds",
+                            "secondsInterval": 30
+                        }
+                    ]
+                }
+            },
+            "id": "cron-trigger",
+            "name": "Cron Trigger (Every 30s)",
+            "type": "n8n-nodes-base.scheduleTrigger",
+            "typeVersion": 1,
+            "position": [
+                250,
+                500
+            ],
+            "disabled": true
+        },
+        {
+            "parameters": {
+                "functionCode": "// Simular captura de frame desde cámara\n// En producción, esto vendría de tu aplicación Streamlit\nreturn {\n  json: {\n    event_type: 'detection',\n    user_id: 1,\n    image_base64: 'BASE64_IMAGE_HERE',\n    user_telegram_id: 'YOUR_TELEGRAM_ID'\n  }\n};"
+            },
+            "id": "simulate-camera-capture",
+            "name": "Simulate Camera Capture",
+            "type": "n8n-nodes-base.function",
+            "typeVersion": 1,
+            "position": [
+                450,
+                500
+            ],
+            "disabled": true
+        }
+    ],
+    "connections": {
+        "Webhook Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "Switch Event Type",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Switch Event Type": {
+            "main": [
+                [
+                    {
+                        "node": "Detect Objects",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Detect Objects": {
+            "main": [
+                [
+                    {
+                        "node": "Filter Dangerous Objects",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Filter Dangerous Objects": {
+            "main": [
+                [
+                    {
+                        "node": "Check if Dangerous",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check if Dangerous": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Description",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Send Telegram Alert",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Generate Description",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Description": {
+            "main": [
+                [
+                    {
+                        "node": "Text to Speech",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Text to Speech": {
+            "main": [
+                [
+                    {
+                        "node": "Log to PostgreSQL",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Log to PostgreSQL": {
+            "main": [
+                [
+                    {
+                        "node": "Log to Google Sheets",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Log to Google Sheets": {
+            "main": [
+                [
+                    {
+                        "node": "Respond to Webhook",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Cron Trigger (Every 30s)": {
+            "main": [
+                [
+                    {
+                        "node": "Simulate Camera Capture",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Simulate Camera Capture": {
+            "main": [
+                [
+                    {
+                        "node": "Detect Objects",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "active": true,
+    "settings": {},
+    "versionId": "1",
+    "id": "visual-assistant-flow",
+    "meta": {
+        "instanceId": "your-instance-id"
+    },
+    "tags": []
+}
